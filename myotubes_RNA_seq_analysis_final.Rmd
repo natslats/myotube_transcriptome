@@ -1,0 +1,883 @@
+---
+title: "<center> The transcriptional response of primary human myotubes to anti-cN1A-positive serum <center>"
+author: "<center> Nataliya Slater <center><br>"
+date: "<center> _`r Sys.Date()`_ <center>"
+output:
+  pdf_document:
+    fig_caption: yes
+    toc: yes
+  html_document:
+    code_folding: hide
+    df_print: paged
+    theme: yeti
+    highlight: tango
+    toc: yes
+    toc_float:
+      collapsed: false
+      smooth_scroll: false
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+if (!requireNamespace("BiocManager"))
+  install.packages("BiocManager")
+BiocManager::install(c("edgeR", "org.Hs.eg.db", "gplots", "RColorBrewer"))
+
+
+library(rmarkdown)
+library(tinytex)
+
+knitr::opts_chunk$set(echo=TRUE, warning=FALSE, message=FALSE, cache = TRUE)
+```
+
+# Introduction
+
+Transcriptomic data for four samples of primary human myosites was obtained from IIID under ReportID=2024, produced on 20-June-2024. Performed RNAseq using the smartseq assay from the cell lysates. Sequenced on the Novaseq 6000 using 2x150bp PE reads on the 2024-05-31. Average of 5 million reads obtained per sample. Raw data can be downloaded from [here](https://iiid-collaboration.s3.ap-southeast-2.amazonaws.com/1224/1224s45-RNAse%20raw%20data.zip).
+
+Each test condition was performed in triplicate, however samples were pooled prior to sequencing to reduce sequencing cost.
+
+***
+
+# Importing count data into R
+
+Raw data containing read counts mapped to a GeneID was imported into the R environment.  
+
+```{r Data_Import}
+library(tidyverse) 
+
+df <- read.delim("RawCounts.csv", row.names = 1, header = TRUE, sep = ',')
+
+```
+
+# Preprocessing
+
+## Filtering and normalization
+
+
+
+```{r dataWrangling}
+library(tidyverse)
+library(edgeR)
+library(matrixStats)
+library(cowplot)
+
+condition <- c("HC", "IBM_Neg", "IBM_Pos", "UT")
+colnames(df) = condition
+
+myDGEList <- DGEList(df, group = condition)
+
+log2.cpm <- cpm(myDGEList, log=TRUE)
+
+log2.cpm.df <- as_tibble(log2.cpm, rownames = "geneID")
+
+min(log2.cpm.df$IBM_Pos)
+colnames(log2.cpm.df) <- c("geneID", condition)
+log2.cpm.df.pivot <- pivot_longer(log2.cpm.df, # dataframe to be pivoted
+                                  cols = "HC":"UT", # column names to be stored as a SINGLE variable
+                                  names_to = "samples", # name of that new variable (column)
+                                  values_to = "expression") # name of new variable (column) storing all the values (data)
+
+p1 <- ggplot(log2.cpm.df.pivot) +
+  aes(x=samples, y=expression, fill=samples) +
+  geom_violin(trim = FALSE, show.legend = FALSE) +
+  stat_summary(fun = "median", 
+               geom = "point", 
+               shape = 95, 
+               size = 10, 
+               color = "black", 
+               show.legend = FALSE) +
+  labs(y="log2 expression", x = "",
+       title="Log2 Counts per Million (CPM)",
+       subtitle="unfiltered, non-normalized",
+       caption=paste0("produced on ", Sys.time())) +
+  theme_bw()
+
+keep <- filterByExpr(myDGEList)
+myDGEList.filtered <- myDGEList[keep, , keep.lib.sizes=FALSE]
+
+log2.cpm.filtered <- cpm(myDGEList.filtered, log=TRUE)
+log2.cpm.filtered.df <- as_tibble(log2.cpm.filtered, rownames = "geneID")
+colnames(log2.cpm.filtered.df) <- c("geneID", condition)
+log2.cpm.filtered.df.pivot <- pivot_longer(log2.cpm.filtered.df, # dataframe to be pivoted
+                                           cols = "HC":"UT", # column names to be stored as a SINGLE variable
+                                           names_to = "samples", # name of that new variable (column)
+                                           values_to = "expression") # name of new variable (column) storing all the values (data)
+
+p2 <- ggplot(log2.cpm.filtered.df.pivot) +
+  aes(x=samples, y=expression, fill=samples) +
+  geom_violin(trim = FALSE, show.legend = FALSE) +
+  stat_summary(fun = "median", 
+               geom = "point", 
+               shape = 95, 
+               size = 10, 
+               color = "black", 
+               show.legend = FALSE) +
+  labs(y="log2 expression", x = "",
+       title="Log2 Counts per Million (CPM)",
+       subtitle="filtered, non-normalized",
+       caption=paste0("produced on ", Sys.time())) +
+  theme_bw()
+
+myDGEList.filtered.norm <- calcNormFactors(myDGEList.filtered, method = "TMM")
+log2.cpm.filtered.norm <- cpm(myDGEList.filtered.norm, log=TRUE)
+log2.cpm.filtered.norm.df <- as_tibble(log2.cpm.filtered.norm, rownames = "geneID")
+colnames(log2.cpm.filtered.norm.df) <- c("geneID", condition)
+log2.cpm.filtered.norm.df.pivot <- pivot_longer(log2.cpm.filtered.norm.df, # dataframe to be pivoted
+                                                cols = "HC":"UT", # column names to be stored as a SINGLE variable
+                                                names_to = "samples", # name of that new variable (column)
+                                                values_to = "expression") # name of new variable (column) storing all the values (data)
+
+p3 <- ggplot(log2.cpm.filtered.norm.df.pivot) +
+  aes(x=samples, y=expression, fill=samples) +
+  geom_violin(trim = FALSE, show.legend = FALSE) +
+  stat_summary(fun = "median", 
+               geom = "point", 
+               shape = 95, 
+               size = 10, 
+               color = "black", 
+               show.legend = FALSE) +
+  labs(y="log2 expression", x = "",
+       title="Log2 Counts per Million (CPM)",
+       subtitle="filtered, TMM normalized",
+       caption=paste0("produced on ", Sys.time())) +
+  theme_bw()
+
+plot_grid(p1, p2, p3, labels = c('A', 'B', 'C'), label_size = 12)
+```
+
+
+Filtering was carried out to remove lowly expressed genes using **EdgeR filterByExpr** function. This reduced the number of genes from `r nrow(myDGEList)` to `r nrow(myDGEList.filtered)`. 
+
+**Genes annotation 
+
+
+```{r annotating_genes}
+
+library(org.Hs.eg.db)
+
+columns(org.Hs.eg.db)
+
+ann <- AnnotationDbi::select(org.Hs.eg.db, keys = rownames(myDGEList.filtered.norm$counts), columns = c("SYMBOL", "GENENAME", "GENETYPE"), keytype = "SYMBOL") #creating an annotation table that contains GeneID and GeneName
+
+names(ann)[1] <- "GeneID"
+
+names(log2.cpm.filtered.norm.df)[1] <- "GeneID"
+
+annotated_log2_df <- merge(log2.cpm.filtered.norm.df, ann, by = "GeneID") 
+
+write.csv(annotated_log2_df, "annotated_log2_cpm.csv") 
+
+
+```
+
+
+##Filtering for protein-coding genes only
+
+
+```{r final_filtered_table}
+
+library(tidyverse)
+
+final_df <- annotated_log2_df %>% filter(GENETYPE == 'protein-coding') %>% dplyr::select(1, 6, 2:5) %>%
+                    mutate_if(is.numeric, round, 2) %>%
+  column_to_rownames(var = "GeneID")
+
+```
+
+## Table of filtered and normalized data
+
+The table shown below includes expression data for `r nrow(final_df)` genes. You can sort and search the data directly from the table.
+
+```{r Creating a data table}
+
+library(DT)
+library(gt)
+library(plotly)
+
+
+
+datatable(final_df, 
+          extensions = c('KeyTable', "FixedHeader"), 
+          filter = 'none',
+          #caption = 'Filtered and normalised transcript counts',
+          options = list(keys = TRUE, 
+                         searchHighlight = TRUE, 
+                         pageLength = 10, 
+                         lengthMenu = c("10", "25", "50", "100")))
+
+```
+
+###Expression of mature myocyte genes
+
+```{r myo_genes_expression}
+
+library(xtable)
+
+myo_genes <- final_df %>%
+  filter(rownames(.) %in% c("ACTA1", "MYH1", "MYH2", "MYH4", "MYH7", "ACTN2", "TTN", "MYL1", "MYL2", "MYL3"))
+
+xtable(myo_genes, caption = "Expression of skeletal muscle genes", label = "tab:muscle_genes")
+
+
+```
+
+### Heatmap of all gene expression 
+
+```{r}
+library(tidyverse)
+library(gplots)
+library(RColorBrewer)
+library(viridis)
+
+
+mypalette <-viridis(n = 11, option = "plasma")
+
+heatmap.df <- final_df
+
+Genes <- as.matrix(heatmap.df %>% select(-GENENAME))
+
+rownames(Genes) <- heatmap.df$GeneID
+
+clustRows <- hclust(as.dist(1-cor(t(Genes), method="pearson")), method="complete") #cluster rows by pearson correlation
+clustColumns <- hclust(as.dist(1-cor(Genes, method="spearman")), method="complete") #cluster columns by pearson correlation
+
+#png("Pos vs other samples/heatmap_all_genes.png", width = 8, height = 6, units = "in", res = 300) #uncomment to save the heatmap image
+
+heatmap.2(Genes,
+          Rowv = as.dendrogram(clustRows),   
+          dendrogram = "column",
+          Colv = as.dendrogram(clustColumns), 
+          col = mypalette,
+          labRow = FALSE,
+          scale = "row",                      
+          density.info = "none",             
+          trace = "none",                     
+          cexRow = 0.6,                        
+          cexCol = 1.5,                        
+          colsep = 1, 
+          sepcolor = "white", 
+          sepwidth = c(0.1, 0.1),
+          margins = c(8, 10)
+)
+
+#dev.off()
+
+```
+
+
+
+### PCA plot
+
+```{r PCA_plot}
+
+# Perform PCA
+pca.res <- prcomp(t(Genes), scale. = FALSE, retx = TRUE)
+pc.var <- pca.res$sdev^2 
+pc.per <- round(pc.var / sum(pc.var) * 100, 1) 
+
+# Add sample names (column names of Genes2) as group labels
+pca.res.df <- as_tibble(pca.res$x) %>%
+  mutate(group = colnames(Genes))
+
+# Plot
+pca_plot <- ggplot(pca.res.df, aes(x = PC1, y = PC2, label = group)) +
+  geom_point(size = 4) +
+  geom_label(nudge_x = 40) +
+  xlab(paste0("PC1 (", pc.per[1], "%)")) + 
+  ylab(paste0("PC2 (", pc.per[2], "%)")) +
+  theme_bw()
+
+#ggsave("Pos vs other samples/PCA.png", pca_plot, width = 6, height = 4)
+
+```
+
+The heatmap demonstrates that a number of genes were altered by the addition of human serum to the culture media. Since this is not the question of interest to this study, the UT ("untreated") group was removed from the remaining analysis. 
+
+```{r removing_UT}
+
+final_df <- final_df %>% dplyr::select(-UT)
+
+```
+
+### Estimating dispersion from housekeeping genes
+
+Since no biological replicates are available for each condition, dispersion was estimated using a subset of housekeeping genes provided by IIID. Presumably, these gene were unaffected by the treatments used, therefore the only variation present is the inherent biological variation. You can see the list of housekeeping genes in the table below. Dispersion was estimated using **EdgeR estimateDisp** function. This value was used for the remainder of the analysis.
+
+```{r estimated_dispersion}
+
+library(DT)
+
+housekeeping_df <- read.csv("housekeeping_genes.csv", row.names = 1)
+
+colnames(housekeeping_df) = condition
+
+housekeeping_df <- housekeeping_df %>% dplyr::select(1:3) #UT group was removed
+
+house_DGEList <- DGEList(housekeeping_df)
+house_DGEList$samples$group <- 1
+
+disp <- estimateDisp(house_DGEList, trend="none", tagwise=FALSE)
+
+common_disp <- disp$common.dispersion
+
+```
+
+
+```{r housekeeping_genes_table}
+
+datatable(housekeeping_df, 
+          filter = 'none',
+          extensions = c('KeyTable', "FixedHeader"), 
+          caption = 'Housekeeping genes used to estimate common dispersion',
+          options = list(keys = TRUE, searchHighlight = TRUE, pageLength = 10, lengthMenu = c("10", "25", "50", "100"))) %>%
+  formatRound(columns=c(1:3), digits=0)
+
+
+```
+
+Common dispersion was estimated to be **`r common_disp`**.
+
+***
+
+### Differential Gene Analysis using the Exact Test
+
+The exact test is based on the qCML methods. Knowing the conditional distribution for the
+sum of counts in a group, we can compute exact p-values by summing over all sums of counts
+that have a probability less than the probability under the null hypothesis of the observed
+sum of counts. The exact test for the negative binomial distribution has strong parallels with
+Fisher’s exact test.
+
+Gene expression of primary myotubes treated with anti-cN1A-positive serum was compared to the same myotubes treated with either anti-cN1A-negative or healthy serum. 
+
+Genes were considered differentially expressed if they were below a false-discovery rate/adjusted P value (FDR) of 0.05.
+
+```{r exactTest_comparisons}
+
+final_DGEList <- myDGEList.filtered.norm[rownames(myDGEList.filtered.norm) %in% rownames(final_df), ]
+
+#Pos vs Neg comparison
+
+et_Pos_vs_Neg <- exactTest(final_DGEList, 
+                           pair = c("IBM_Neg", "IBM_Pos"),
+                           dispersion = common_disp)
+
+DEG_pos_v_neg_et <- topTags(et_Pos_vs_Neg, n = 1000000, p.value = 0.05) 
+
+DEG_pos_v_neg_et.df <- as_tibble(DEG_pos_v_neg_et$table, rownames = "GeneID")
+
+#write.csv(DEG_pos_v_neg_et.df, "Pos vs other samples/DEG_pos_v_neg.csv")
+
+#Pos vs HC comparison
+
+et_Pos_vs_HC <- exactTest(final_DGEList, 
+                           pair = c("HC", "IBM_Pos"),
+                           dispersion = common_disp)
+
+DEG_pos_v_HC_et <- topTags(et_Pos_vs_HC, n = 1000000, p.value = 0.05) 
+
+DEG_pos_v_HC_et.df <- as_tibble(DEG_pos_v_HC_et$table, rownames = "GeneID")
+
+#write.csv(DEG_pos_v_HC_et.df, "Pos vs other samples/DEG_pos_v_HC.csv")
+
+```
+
+```{r DEG_summary_table}
+
+commonGeneID_et <- Reduce(intersect, list(Vector1 = DEG_pos_v_HC_et.df$GeneID, Vector2 = DEG_pos_v_neg_et.df$GeneID))
+
+DEG_df <- final_df[rownames(final_df) %in% commonGeneID_et, ]
+
+#write.csv(DEG_df, "Pos vs other samples/DEG.csv")
+
+datatable(DEG_df,
+          extensions = c('KeyTable', "FixedHeader"), 
+          caption = 'DEGs in primary myotubes treates with anti-cN1A-positive serum',
+          options = list(keys = TRUE, searchHighlight = TRUE, pageLength = 10, lengthMenu = c("10", "25", "50", "100"))) %>%
+  formatRound(columns=c(2:4), digits=2)
+
+```
+
+
+##DEG summary
+
+```{r DEG_description}
+
+#downregulated genes
+
+genes_down <- DEG_df %>% filter(IBM_Pos < IBM_Neg & IBM_Pos < HC)
+
+nrow(genes_down)
+
+#upregulated genes
+
+genes_up <- DEG_df %>% filter(IBM_Pos > IBM_Neg & IBM_Pos > HC)
+
+nrow(genes_up)
+
+#changed in opposite direction
+
+genes_opposite <- setdiff(rownames(DEG_df), union(rownames(genes_up), rownames(genes_down)))
+
+genes_opposite_df <- DEG_df[rownames(DEG_df) %in% genes_opposite, ]
+
+```
+
+```{r DEG_plot}
+
+library(tidyverse)
+library(gplots)
+library(RColorBrewer)
+library(viridis)
+
+x1 <- DEG_pos_v_HC_et.df %>% filter(GeneID %in% rownames(DEG_df)) %>% select(1:2)
+
+names(x1)[2] = "logFC_HC"
+
+range(x1$logFC_HC)
+
+x2 <- DEG_pos_v_neg_et.df %>% filter(GeneID %in% rownames(DEG_df)) %>% select(1:2)
+
+names(x2)[2] = "logFC_Neg"
+
+range(x2$logFC_Neg)
+
+logFC_df <- merge(x1, x2, by = "GeneID")
+
+logFC_df <- merge(logFC_df, ann, by = "GeneID")
+
+logFC_df <- logFC_df[!is.na(logFC_df$GENENAME), ]
+
+#write.csv(logFC_df, "logFC_DEG.csv")
+
+logFC_long <- pivot_longer(logFC_df, cols = 2:3,
+                           names_to = "group", 
+                           values_to = "logFC")
+
+
+plot_df <- logFC_long
+
+genes_to_label <- c("NT5C1A", "AMPD1", "CTSH", "CTSZ") 
+
+deg_plot <- ggplot(plot_df, aes(x = reorder(GeneID, logFC), y = logFC, color = group)) +
+  geom_point(size = 3) +
+  geom_segment(aes(x = reorder(GeneID, logFC), xend = reorder(GeneID, logFC),
+                   y = 0, yend = logFC), color = "gray80") +
+  scale_color_manual(values = c("blue", "red"), labels = c("HC", "IBM_Neg")) +
+  labs(x = "", y = expression("Fold Change (" ~ log[2] ~ ")"), color = "Comparison group") +
+  coord_flip() +
+  theme_bw() +
+  scale_x_discrete(breaks = genes_to_label)+
+  theme(
+    #panel.grid.major.y = element_blank(),
+    #panel.grid.minor.y = element_blank(),
+    #panel.grid.minor.x = element_blank(),
+    #panel.grid.major.x = element_blank(),
+    axis.ticks.y = element_blank(),
+    axis.ticks.x = element_blank(),
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14, angle = 90),
+    axis.title.x = element_text(size = 14),
+    legend.text = element_text(size = 14),
+    legend.position = "top"
+  ) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray") 
+
+deg_plot
+
+ggsave("Pos vs other samples/all_deg_group.png", deg_plot, width = 6, height = 4)
+
+```
+
+
+###Validation in public datasets 
+
+##CTSH and CTSZ
+
+```{r CTSH_Johari}
+
+if (!requireNamespace("BiocManager", quietly = TRUE))
+  install.packages("BiocManager")
+
+BiocManager::install("GEOquery")
+
+library(GEOquery)
+library(ggpubr)
+
+getGEOSuppFiles("GSE151757")
+
+norm_counts <- read.delim(
+  "GSE151757/GSE151757_DESeq2_normalized_counts.txt.gz",
+  header = TRUE,
+  sep = " ",
+  check.names = FALSE
+)
+
+str(norm_counts)
+
+names(norm_counts)
+
+norm_counts <- norm_counts %>%
+  tibble::rownames_to_column(var = "Geneid")
+
+ctsh <- norm_counts %>%
+  filter(grepl("CTSH", Geneid))
+
+ctsh_long <- ctsh %>%
+  pivot_longer(
+    cols = -Geneid,   
+    names_to = "Sample",
+    values_to = "Counts"
+  )
+
+ctsh_long <- ctsh_long %>%
+  mutate(group = case_when(
+    str_starts(Sample, "IBM") ~ "IBM (n = 24)",
+    str_starts(Sample, "AMP")  ~ "HC (n = 9)",
+    str_starts(Sample, "TMD") ~ "TMD (n = 6)",
+    TRUE ~ "Other"  # optional catch-all
+  ))
+
+comparisons <- list(c("IBM (n = 24)", "HC (n = 9)"), c("IBM (n = 24)", "TMD (n = 6)"), c("HC (n = 9)", "TMD (n = 6)"))
+
+
+ctsh_expr <- ggplot(ctsh_long, aes(x = group, y = Counts)) +
+  geom_boxplot() +
+  geom_jitter(width = 0.2, alpha = 0.5) +
+  stat_compare_means(label = "p.signif",
+                     comparisons = comparisons,
+                     method = "t.test",   
+                     hide.ns = FALSE) +
+  theme_bw() +
+  labs(title = "",
+       y = "Normalised Read Counts",
+       x = "")+
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title.y = element_text(size = 14),
+    panel.grid = element_blank())
+
+ctsh_expr
+
+
+ggsave("pos vs other samples/ctsh_expr_comparison.png", ctsh_expr, width = 6, height = 5)
+
+```
+
+```{r CTSZ_Johari}
+
+ctsz <- norm_counts %>%
+  filter(grepl("CTSZ", Geneid))
+
+ctsz_long <- ctsz %>%
+  pivot_longer(
+    cols = -Geneid,  
+    names_to = "Sample",
+    values_to = "Counts"
+  )
+
+ctsz_long <- ctsz_long %>%
+  mutate(group = case_when(
+    str_starts(Sample, "IBM") ~ "IBM (n = 24)",
+    str_starts(Sample, "AMP")  ~ "HC (n = 9)",
+    str_starts(Sample, "TMD") ~ "TMD (n = 6)",
+    TRUE ~ "Other"  # optional catch-all
+  ))
+
+comparisons <- list(c("IBM (n = 24)", "HC (n = 9)"), c("IBM (n = 24)", "TMD (n = 6)"), c("HC (n = 9)", "TMD (n = 6)"))
+
+ctsz_expr <- ggplot(ctsz_long, aes(x = group, y = Counts)) +
+  geom_boxplot() +
+  geom_jitter(width = 0.2, alpha = 0.5) +
+  stat_compare_means(label = "p.signif",
+                     comparisons = comparisons,
+                     method = "t.test",   
+                     hide.ns = FALSE) +
+  theme_bw() +
+  labs(title = "",
+       y = "Normalised Read Counts",
+       x = "")+
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title.y = element_text(size = 14),
+    panel.grid = element_blank())
+
+ctsz_expr
+
+
+ggsave("pos vs other samples/ctsz_expr_comparison.png", ctsz_expr, width = 6, height = 5)
+
+
+```
+
+###Expression of enzymes within the adenosine salvage pathway
+
+```{r adenosine_pathway_plot}
+
+#Using unfiltered data for this plot
+
+
+df <- read.delim("RawCounts.csv", row.names = 1, header = TRUE, sep = ',')
+
+condition <- c("HC", "IBM_Neg", "IBM_Pos", "UT")
+colnames(df) = condition
+
+myDGEList <- DGEList(df, group = condition)
+
+myDGEList.norm <- calcNormFactors(myDGEList, method = "TMM")
+log2.cpm.norm <- cpm(myDGEList.norm, log=TRUE)
+log2.cpm.norm.df <- as_tibble(log2.cpm.norm, rownames = "geneID")
+
+names(log2.cpm.norm.df)[1] <- "GeneID"
+
+ann <- AnnotationDbi::select(org.Hs.eg.db, keys = rownames(myDGEList.norm$counts), columns = c("SYMBOL", "GENENAME", "GENETYPE"), keytype = "SYMBOL") #creating an annotation table that contains GeneID and GeneName
+
+names(ann)[1] <- "GeneID"
+
+annotated.log2.norm.df <- merge(log2.cpm.norm.df, ann, by = "GeneID") %>% dplyr::select(1, 6, 7, 2:4)
+
+#write.csv(annotated.log2.norm.df, "annotated_log2_cpm.csv")
+
+gene_list <- c(
+  "ADK", "AK9", "AK6", "NT5C1A",
+  "AMPD1", "ADCY2", "ADCY10", "ADCY7", "ENTPD1"
+)
+
+plot_df2 <- annotated.log2.norm.df %>% filter(GeneID %in% gene_list) 
+
+df2_long <- pivot_longer(
+  plot_df2,
+  cols = c(HC, IBM_Neg, IBM_Pos),  # only numeric expression columns
+  names_to = "group",
+  values_to = "expression"
+)
+
+
+x2 <- ggplot(df2_long, aes(x = GeneID, y = expression, fill = group)) +
+  geom_col(position = "dodge") + 
+  coord_flip() + 
+  scale_fill_viridis_d(begin = 0.8, end = 0) +
+  labs(
+    y = expression("Normalised counts-per-million (" ~ log[2] ~ ")"),
+    x = ""  # Y-axis label (empty in this case)
+  ) +
+  theme(axis.text.x = element_text(size = 14))+
+  guides(fill = guide_legend(title = NULL))+
+  theme_bw()+
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title.y = element_text(size = 14),
+    axis.title.x = element_text(size = 14),
+    panel.grid = element_blank())
+
+x2
+
+
+ggsave("Pos vs other samples/Adenosine_enzymes_plot.png", x2, width = 6, height = 4)
+
+
+```
+
+##NT5C1A in cultured myotubes
+
+
+```{r cn1a_in_cultured_myocytes_GSE17503}
+
+pkgs <- c("GEOquery", "illuminaHumanv4.db")
+
+for (p in pkgs) {
+  if (!requireNamespace(p, quietly = TRUE)) {
+    BiocManager::install(p, ask = FALSE)
+  }
+  library(p, character.only = TRUE)
+}
+
+library(AnnotationDbi)
+
+gset <- getGEO("GSE17503", GSEMatrix =TRUE, getGPL=FALSE)
+if (length(gset) > 1) idx <- grep("GPL6104", attr(gset, "names")) else idx <- 1
+gset <- gset[[idx]]
+
+expression <- exprs(gset)
+
+expression.df <- as_tibble(expression, rownames = "ProbeID")
+
+
+id_to_symbol.df <- AnnotationDbi::select(
+  illuminaHumanv4.db,
+  keys = expression.df$ProbeID,
+  columns = c("SYMBOL"),
+  keytype = "PROBEID"
+)
+
+
+colnames(id_to_symbol.df) = c("ProbeID", "GeneID")
+
+expression.df.symbols <- merge(expression.df, id_to_symbol.df, by = "ProbeID" )
+
+expression.df.symbols <- expression.df.symbols %>% 
+  filter(!is.na(GeneID)) %>%
+  dplyr::select(GeneID, starts_with("GSM"))
+
+head(expression.df.symbols)
+
+cult_myotubes <- c(
+  "GSM436162",
+  "GSM436164",
+  "GSM436432",
+  "GSM436433",
+  "GSM436434"
+)
+
+biopsies <- c("GSM436435",
+              "GSM436436",
+              "GSM436437",
+              "GSM436438",
+              "GSM436439")
+
+# Generate new column names
+new_colnames <- colnames(expression.df.symbols)
+new_colnames[-1] <- sapply(new_colnames[-1], function(col) {
+  if (col %in% cult_myotubes) {
+    paste0("cult_myo_", which(cult_myotubes == col))
+  } else if (col %in% biopsies) {
+    paste0("biopsie_", which(biopsies == col))
+  } else {
+    col
+  }
+})
+
+colnames(expression.df.symbols) <- new_colnames
+
+#write.csv(expression.df.symbols, "GSE17503_expression.csv", row.names = FALSE) #optional, write into a file
+
+df <- expression.df.symbols
+
+genes <- "NT5C1A"
+
+df_plot <- df %>% filter(GeneID %in% genes)
+
+str(df_plot)
+
+df_plot_long <- pivot_longer(df_plot, 
+                             cols = -GeneID,                 # Pivot all columns except 'GeneID'
+                             names_to = "sample_id",        
+                             values_to = "expression") %>%   
+  mutate(group = ifelse(str_starts(sample_id, "cult"), "cultured_myocytes", "muscle biopsie"))  
+
+```
+
+
+```{r cultured_myo_cn1a_comp_plot}
+
+comparisons <- list(c("cultured_myocytes", "muscle biopsie"))
+
+cn1a_comp <- ggplot(df_plot_long, aes(x = group, y = expression)) +
+  geom_boxplot() +
+  geom_jitter(width = 0.2, alpha = 0.5) +
+  stat_compare_means(label = "p.signif",
+                     comparisons = comparisons,
+                     method = "t.test",   
+                     hide.ns = FALSE) +
+  theme_bw() +
+  labs(title = "",
+       y = "Normalised Read Counts",
+       x = "")+
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title.y = element_text(size = 14),
+    panel.grid = element_blank())
+
+cn1a_comp
+
+
+ggsave("pos vs other samples/GSE17503_NT5C1A_comparison.png", cn1a_comp, width = 6, height = 5)
+
+```
+
+```{r NT5C1A_Johari_plot}
+
+getGEOSuppFiles("GSE151757")
+
+norm_counts <- read.delim(
+  "GSE151757/GSE151757_DESeq2_normalized_counts.txt.gz",
+  header = TRUE,
+  sep = " ",
+  check.names = FALSE
+)
+
+norm_counts <- norm_counts %>%
+  tibble::rownames_to_column(var = "Geneid")
+
+cn1a <- norm_counts %>%
+  filter(grepl("NT5C1A", Geneid))
+
+cn1a_long <- cn1a %>%
+  pivot_longer(
+    cols = -Geneid,   # keep Geneid column
+    names_to = "Sample",
+    values_to = "Counts"
+  )
+
+cn1a_long <- cn1a_long %>%
+  mutate(group = case_when(
+    str_starts(Sample, "IBM") ~ "IBM (n = 24)",
+    str_starts(Sample, "AMP")  ~ "HC (n = 9)",
+    str_starts(Sample, "TMD") ~ "TMD (n = 6)",
+    TRUE ~ "Other"  # optional catch-all
+  ))
+
+comparisons <- list(c("IBM (n = 24)", "HC (n = 9)"), c("IBM (n = 24)", "TMD (n = 6)"), c("HC (n = 9)", "TMD (n = 6)"))
+
+cn1a_expr <- ggplot(cn1a_long, aes(x = group, y = Counts)) +
+  geom_boxplot() +
+  geom_jitter(width = 0.2, alpha = 0.5) +
+  stat_compare_means(label = "p.signif",
+                     comparisons = comparisons,
+                     method = "t.test",   
+                     hide.ns = FALSE) +
+  theme_bw() +
+  labs(title = "",
+       y = "Normalised Read Counts",
+       x = "")+
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title.y = element_text(size = 14),
+    panel.grid = element_blank())
+
+cn1a_expr
+
+
+ggsave("pos vs other samples/GSE151757_NT5C1A_comparison.png", cn1a_expr, width = 6, height = 5)
+
+
+
+```
+
+```{r NT5C1A_CV_Johari}
+
+
+cv_summary <- cn1a_long %>%
+  group_by(group) %>%
+  summarise(
+    mean_val = mean(Counts, na.rm = TRUE),
+    sd_val   = sd(Counts, na.rm = TRUE),
+    cv_val   = sd_val / mean_val
+  )
+
+```
+
+
+## Session info
+
+The output from running 'sessionInfo' is shown below and details all packages and version necessary to reproduce the results in this report.
+
+```{r session info}
+
+sessionInfo()
+```
+
